@@ -1,0 +1,145 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Fruit Slice (camera)</title>
+<meta name="claude:search" content="Fruit Slice is an arcade game where you swipe through falling fruit with one or two fingers, or a mouse, to cut it in half. It has a glowing blade trail, juice splashes, combos, a golden bonus fruit, three hearts and a saved best score.">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<link href="https://fonts.googleapis.com/css2?family=Lilita+One&display=swap" rel="stylesheet">
+<style>
+:root{box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px);--top:#275d66;--bottom:#14323f;--ground:#7a4a2b;--ink:#fff8e7;--blade:#8ff3ff}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--top:#1b2444;--bottom:#0d1224;--ground:#4d2f22;color-scheme:dark}}
+:root[data-theme="dark"]{--top:#1b2444;--bottom:#0d1224;--ground:#4d2f22;color-scheme:dark}
+html,body{height:100%;margin:0;overflow:hidden;overscroll-behavior:none}
+body{background:var(--bottom)}
+canvas{position:fixed;inset:0;width:100%;height:100%;touch-action:none;user-select:none;-webkit-user-select:none;cursor:crosshair}
+#go{position:fixed;left:50%;bottom:12%;transform:translateX(-50%);width:min(88%,420px);text-align:center;color:var(--ink);font:20px "Lilita One",system-ui,sans-serif;text-shadow:0 2px 4px #000}
+#go button{font:inherit;padding:14px 28px;border:0;border-radius:40px;background:#ff4d5e;color:#fff;cursor:pointer}
+</style>
+</head>
+<body>
+<canvas id="c" tabindex="0" aria-label="Fruit Slice. Swipe through the watermelon to start."></canvas>
+<a href="index.html" style="position:fixed;left:14px;bottom:10px;color:#fff;font:16px system-ui">‹ Menu</a>
+<div id="go"><button>Turn on camera</button><p>Your video stays on this device.</p></div>
+<script>
+const c=document.getElementById('c'),g=c.getContext('2d'),TAU=Math.PI*2;
+// skin, flesh, seed/detail, size
+const F={watermelon:['#2f8f3e','#ff4d5e','#2a1414',1.3],orange:['#ff9a1f','#ffc04d','#fff0c2',1],apple:['#e0333f','#fff1c9','#5a3418',1],lemon:['#ffe135','#fff59a','#fffbe0',.9],kiwi:['#8a6236','#9ccc3c','#1d1d12',.85],gold:['#ffc400','#fff0a0','#fffbe6',1]};
+let W,H,R,inset=0,state='menu',score=0,hearts=3,best=0,last=0,spawnIn=0,readyAt=0;
+let fruits=[],halves=[],drops=[],texts=[],starter;
+const strokes=new Map();
+try{best=+localStorage.getItem('fruit-slice-best')||0}catch(e){}
+const rnd=(a,b)=>a+Math.random()*(b-a);
+const ground=()=>H-Math.max(36,H*.07);
+
+function size(){const d=Math.min(devicePixelRatio||1,2);W=c.clientWidth;H=c.clientHeight;c.width=W*d;c.height=H*d;g.setTransform(d,0,0,d,0,0);R=Math.max(30,Math.min(70,Math.min(W,H)*.085));inset=parseFloat(getComputedStyle(document.documentElement).paddingTop)||0;if(starter){starter.x=W/2;starter.y=H*.55;starter.r=R*1.8}}
+function menu(){starter={type:'watermelon',x:W/2,y:H*.55,r:R*1.8,a:-.2}}
+
+let ac,noise;
+function unlock(){try{if(!ac){ac=new (window.AudioContext||window.webkitAudioContext)();noise=ac.createBuffer(1,ac.sampleRate*.25,ac.sampleRate);const d=noise.getChannelData(0);for(let i=0;i<d.length;i++)d[i]=(Math.random()*2-1)*(1-i/d.length)**2}if(ac.state!=='running')ac.resume()}catch(e){}}
+function splat(vol=.6){if(!ac||ac.state!=='running')return;const t=ac.currentTime,s=ac.createBufferSource(),f=ac.createBiquadFilter(),v=ac.createGain();s.buffer=noise;f.type='lowpass';f.frequency.setValueAtTime(3200,t);f.frequency.exponentialRampToValueAtTime(250,t+.2);v.gain.value=vol;s.connect(f).connect(v).connect(ac.destination);s.start();const o=ac.createOscillator(),q=ac.createGain();o.frequency.setValueAtTime(190,t);o.frequency.exponentialRampToValueAtTime(50,t+.12);q.gain.setValueAtTime(vol*.6,t);q.gain.exponentialRampToValueAtTime(.001,t+.14);o.connect(q).connect(ac.destination);o.start();o.stop(t+.15)}
+
+function disc(x,y,rx,ry,col){g.fillStyle=col;g.beginPath();g.ellipse(x,y,rx,ry,0,0,TAU);g.fill()}
+function skin(type,r){const [col]=F[type];
+  if(type==='gold'){g.shadowColor='#ffd700';g.shadowBlur=30}
+  disc(0,0,type==='lemon'?r*1.2:r,type==='lemon'?r*.85:r,col);g.shadowBlur=0;
+  if(type==='lemon'){disc(-r*1.18,0,r*.14,r*.12,col);disc(r*1.18,0,r*.14,r*.12,col)}
+  if(type==='watermelon'){g.strokeStyle='#17602a';g.lineWidth=r*.13;for(const k of[-.6,-.2,.2,.6]){g.beginPath();g.moveTo(k*r,-r*Math.sqrt(1-k*k));g.quadraticCurveTo(k*r*1.6,0,k*r,r*Math.sqrt(1-k*k));g.stroke()}}
+  if(type==='apple'||type==='gold'||type==='orange'){g.strokeStyle='#5a3418';g.lineWidth=r*.1;g.beginPath();g.moveTo(0,-r*.85);g.lineTo(r*.1,-r*1.2);g.stroke();disc(r*.35,-r*1.05,r*.28,r*.13,'#57b84a')}
+  if(type==='kiwi')for(let i=0;i<30;i++)disc(Math.cos(i*2.4)*r*.9*Math.sqrt(i/30),Math.sin(i*2.4)*r*.9*Math.sqrt(i/30),1.3,1.3,'#b8915c');
+  disc(-r*.4,-r*.4,r*.2,r*.12,'#ffffff66')}
+function face(type,r){const [col,flesh,seed]=F[type],w=type==='lemon'?r*1.2:r;
+  disc(0,0,w,r*.42,col);disc(0,0,w*.9,r*.36,type==='watermelon'?'#e9f7c8':'#fff6dd');disc(0,0,w*.82,r*.31,flesh);
+  if(type==='kiwi')disc(0,0,r*.25,r*.1,'#eef5c8');
+  for(let i=0;i<8;i++){const a=i*TAU/8;disc(Math.cos(a)*w*.5,Math.sin(a)*r*.18,r*.06,r*.04,seed)}}
+function whole(f){g.save();g.translate(f.x,f.y);g.rotate(f.a);skin(f.type,f.r);g.restore()}
+
+function juice(x,y,col,n){for(let i=0;i<n;i++){const a=rnd(0,TAU),s=rnd(60,420);drops.push({x,y,vx:Math.cos(a)*s,vy:Math.sin(a)*s-100,r:rnd(2,6),life:rnd(.4,.9),col})}}
+function say(t,x,y,col){texts.push({t,x:Math.max(100,Math.min(W-100,x)),y,col,life:1})}
+function cut(f,ang){const nx=-Math.sin(ang),ny=Math.cos(ang);
+  for(const s of[-1,1])halves.push({type:f.type,r:f.r,x:f.x,y:f.y,a:ang,side:s,vx:nx*s*150,vy:ny*s*150-120,spin:s*rnd(1,3)});
+  juice(f.x,f.y,F[f.type][1],26);splat()}
+
+function slice(st,p,q){const dx=q.x-p.x,dy=q.y-p.y,len=dx*dx+dy*dy;if(!len)return;
+  const hit=f=>{const t=Math.max(0,Math.min(1,((f.x-p.x)*dx+(f.y-p.y)*dy)/len));return Math.hypot(p.x+t*dx-f.x,p.y+t*dy-f.y)<f.r*1.05};
+  const ang=Math.atan2(dy,dx);
+  if(state==='menu'){if(performance.now()>readyAt&&hit(starter)){cut(starter,ang);state='play';score=0;hearts=3;fruits=[];spawnIn=.9;strokes.forEach(s=>s.count=0)}return}
+  fruits=fruits.filter(f=>{if(!hit(f))return true;cut(f,ang);const pts=f.type==='gold'?5:1;score+=pts;st.count++;st.at={x:f.x,y:f.y};if(pts>1)say('Golden +5',f.x,f.y,'#ffd700');return false})}
+function endSwipe(st){if(state==='play'&&st.count>1){score+=st.count;say(st.count+' fruit combo +'+st.count,st.at.x,st.at.y-40,'#fff')}st.count=0}
+
+function move(e){const b=c.getBoundingClientRect();let st=strokes.get(e.pointerId);
+  if(!st)strokes.set(e.pointerId,st={pts:[],count:0});
+  const q={x:e.clientX-b.left,y:e.clientY-b.top,t:e.timeStamp},p=st.pts[st.pts.length-1];
+  if(p){const v=Math.hypot(q.x-p.x,q.y-p.y)/Math.max(8,q.t-p.t);if(v>.35)slice(st,p,q);else if(v<.15)endSwipe(st)}
+  q.born=performance.now();st.pts.push(q)}
+function lift(e){const st=strokes.get(e.pointerId);if(st){endSwipe(st);st.pts=st.pts.slice(-12);st.done=true;strokes.delete(e.pointerId);fading.push(st)}unlock()}
+let fading=[];
+c.addEventListener('pointerdown',e=>{unlock();strokes.delete(e.pointerId);move(e)});
+c.addEventListener('pointermove',move);
+c.addEventListener('pointerup',lift);c.addEventListener('pointercancel',lift);c.addEventListener('pointerleave',lift);
+c.addEventListener('touchend',unlock);
+c.addEventListener('keydown',e=>{if(state==='menu'&&(e.key==='Enter'||e.key===' ')){unlock();slice({count:0},{x:0,y:starter.y},{x:W,y:starter.y})}});
+
+function spawn(){const gold=Math.random()<.05,names=['watermelon','orange','apple','lemon','kiwi'],type=gold?'gold':names[Math.random()*5|0],r=R*F[type][3];
+  fruits.push({type,r,x:rnd(r+10,W-r-10),y:-r,vx:rnd(-30,30),v:rnd(.9,1.15),a:rnd(0,TAU),spin:rnd(-2,2)})}
+function over(){state='menu';readyAt=performance.now()+1200;fruits=[];if(score>best){best=score;try{localStorage.setItem('fruit-slice-best',best)}catch(e){}}menu();over.done=true}
+
+function text(t,x,y,s,col,align='center'){g.font=s+'px "Lilita One",system-ui,sans-serif';g.textAlign=align;g.lineWidth=s*.16;g.lineJoin='round';g.strokeStyle='#0008';g.strokeText(t,x,y);g.fillStyle=col;g.fillText(t,x,y)}
+let colors={},frame=0;
+function loop(now){const dt=Math.min(.033,(now-last)/1000||0);last=now;
+  if(frame++%30===0){const s=getComputedStyle(document.documentElement);for(const k of['top','bottom','ground','ink','blade'])colors[k]=s.getPropertyValue('--'+k).trim()}
+  const bg=g.createLinearGradient(0,0,0,H);bg.addColorStop(0,colors.top);bg.addColorStop(1,colors.bottom);g.fillStyle=bg;g.fillRect(0,0,W,H);
+  if(video.readyState>1){track(now);const [vw,vh]=fit();g.save();g.translate(W/2,H/2);g.scale(-1,1);g.drawImage(video,-vw/2,-vh/2,vw,vh);g.restore();g.fillStyle='#0006';g.fillRect(0,0,W,H)}
+  g.fillStyle=colors.ground;g.fillRect(0,ground(),W,H-ground());
+  if(state==='play'){
+    const speed=H*Math.min(.75,.18+score*.006);
+    if((spawnIn-=dt)<=0){spawn();if(score>10&&Math.random()<.3)spawn();spawnIn=Math.max(.55,1.3-score*.012)}
+    fruits=fruits.filter(f=>{f.y+=speed*f.v*dt;f.x=Math.max(f.r,Math.min(W-f.r,f.x+f.vx*dt));f.a+=f.spin*dt;
+      if(f.y+f.r<ground())return true;hearts--;juice(f.x,ground(),F[f.type][1],18);splat(.3);return false});
+    if(hearts<=0)over()}
+  fruits.forEach(whole);
+  halves=halves.filter(h=>{h.vy+=900*dt;h.x+=h.vx*dt;h.y+=h.vy*dt;h.a+=h.spin*dt;
+    g.save();g.translate(h.x,h.y);g.rotate(h.a);g.save();g.beginPath();g.rect(-h.r*2,h.side<0?-h.r*2:0,h.r*4,h.r*2);g.clip();skin(h.type,h.r);g.restore();face(h.type,h.r);g.restore();return h.y<H+h.r*2});
+  drops=drops.filter(d=>{d.vy+=900*dt;d.x+=d.vx*dt;d.y+=d.vy*dt;d.life-=dt;g.globalAlpha=Math.max(0,Math.min(1,d.life*2));disc(d.x,d.y,d.r,d.r,d.col);g.globalAlpha=1;return d.life>0});
+  if(state==='menu'){whole(starter);text('START',starter.x,starter.y+R*.25,R*.8,colors.ink);
+    text('Fruit Slice',W/2,H*.2,Math.min(64,W*.13),colors.ink);
+    text(over.done?'Game over. You scored '+score:'Slice the watermelon with your fingertip',W/2,H*.2+44,Math.min(24,W*.055),colors.ink);
+    text('Best '+best,W/2,starter.y+starter.r+44,24,colors.ink)}
+  else{text(score,18,inset+48,40,colors.ink,'left');text('Best '+Math.max(best,score),18,inset+76,18,colors.ink,'left');
+    for(let i=0;i<3;i++)text('♥',W-26-i*34,inset+46,36,i<hearts?'#ff4d6d':'#ffffff33')}
+  texts=texts.filter(t=>{t.life-=dt;t.y-=40*dt;g.globalAlpha=Math.max(0,Math.min(1,t.life*2));text(t.t,t.x,t.y,28,t.col);g.globalAlpha=1;return t.life>0});
+  // blade trails
+  const all=[...strokes.values(),...fading];g.lineCap='round';g.shadowColor=colors.blade;g.shadowBlur=18;
+  for(const st of all){while(st.pts.length>1&&now-st.pts[0].born>160)st.pts.shift();
+    const end=st.pts[st.pts.length-1];if(end&&now-end.born>100)endSwipe(st);
+    for(let i=1;i<st.pts.length;i++){if(now-st.pts[i].born>160)continue;g.strokeStyle=colors.blade;g.lineWidth=2+12*i/st.pts.length;g.beginPath();g.moveTo(st.pts[i-1].x,st.pts[i-1].y);g.lineTo(st.pts[i].x,st.pts[i].y);g.stroke()}}
+  for(const h of hands)disc(h.x,h.y,9,9,colors.blade);
+  g.shadowBlur=0;fading=fading.filter(s=>s.pts.length&&now-s.pts[s.pts.length-1].born<160);
+  requestAnimationFrame(loop)}
+// camera hand tracking
+const video=document.createElement('video');video.muted=true;video.playsInline=true;
+const go=document.getElementById('go'),button=go.querySelector('button'),note=go.querySelector('p');
+const LIB='https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.35';
+let tracker,hands=[],seen=-1,nextId=0;
+// 1.25x overscan so your finger can reach the screen edges comfortably
+const fit=()=>{const k=Math.max(W/video.videoWidth,H/video.videoHeight);return[video.videoWidth*k,video.videoHeight*k]};
+function track(now){if(!tracker||video.currentTime===seen)return;seen=video.currentTime;
+  const found=tracker.detectForVideo(video,now).landmarks,[vw,vh]=fit(),free=[...hands];
+  hands=found.map(l=>{const tip=l[8],x=W/2+(.5-tip.x)*vw*1.25,y=H/2+(tip.y-.5)*vh*1.25;
+    // keep each hand's trail separate: match it to the nearest one from the last frame
+    let i=-1,d=Math.min(W,H)*.45;free.forEach((h,j)=>{const n=Math.hypot(h.x-x,h.y-y);if(n<d){d=n;i=j}});
+    const id=i<0?'hand'+nextId++:free.splice(i,1)[0].id;return{id,x,y}});
+  free.forEach(h=>lift({pointerId:h.id}));
+  const b=c.getBoundingClientRect();
+  for(const h of hands)move({pointerId:h.id,clientX:h.x+b.left,clientY:h.y+b.top,timeStamp:now})}
+button.onclick=async()=>{unlock();button.disabled=true;note.textContent='Loading hand tracking…';
+  try{const stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:'user',width:640,height:480}});
+    video.srcObject=stream;await video.play();
+    const m=await import(LIB+'/vision_bundle.mjs'),files=await m.FilesetResolver.forVisionTasks(LIB+'/wasm');
+    tracker=await m.HandLandmarker.createFromOptions(files,{baseOptions:{modelAssetPath:'https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task',delegate:'GPU'},runningMode:'VIDEO',numHands:2});
+    go.remove()}
+  catch(e){button.disabled=false;note.textContent=e.name==='NotAllowedError'?'Camera access is blocked. Allow it in your browser, then try again.':'Could not start: '+e.message+'. Check your camera and internet, then try again.'}};
+addEventListener('resize',size);size();menu();requestAnimationFrame(loop);
+</script>
+</body>
+</html>

@@ -1,0 +1,109 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Air Draw</title>
+<style>
+html,body{margin:0;height:100%;overflow:hidden;background:#0d1224;color:#fff;font:16px system-ui}
+canvas{position:fixed;inset:0;width:100%;height:100%}
+#bar{position:fixed;top:8px;left:0;right:0;display:flex;flex-wrap:wrap;justify-content:center;gap:10px;z-index:2}
+button{font:inherit;color:#fff;background:#000a;border:3px solid #fff5;border-radius:14px;min-width:60px;height:60px;cursor:pointer}
+button.on{border-color:#fff;box-shadow:0 0 16px #fff}
+#ring{position:fixed;width:54px;height:54px;margin:-27px;border-radius:50%;z-index:3;pointer-events:none;display:none;
+ -webkit-mask:radial-gradient(circle,#0000 19px,#000 20px);mask:radial-gradient(circle,#0000 19px,#000 20px)}
+#mode,#menu{position:fixed;bottom:12px;background:#000a;padding:8px 14px;border-radius:20px;z-index:2;color:#fff}
+#mode{left:50%;transform:translateX(-50%);white-space:nowrap}#menu{left:10px;text-decoration:none}
+#go{position:fixed;top:45%;left:50%;transform:translate(-50%,-50%);text-align:center;z-index:2}#go button{padding:0 24px}
+</style>
+<canvas id="c"></canvas><div id="bar"></div><div id="ring"></div><a id="menu" href="index.html">‹ Menu</a><div id="mode">Camera off</div>
+<div id="go"><button>Turn on camera</button><p>Your video stays on this device.</p></div>
+<script>
+const $=s=>document.querySelector(s),c=$('#c'),g=c.getContext('2d'),layer=document.createElement('canvas'),l=layer.getContext('2d');
+let W,H,ops=[],live=null,color='#00eaff',size=9,eraser=false,cursor=null,mode='Rest',wanted='',held=0,over=null,since=0,fired=false,note='',noteUntil=0;
+
+function paint(x,o){
+  if(o.clear){x.clearRect(0,0,W,H);return}
+  const p=o.pts;x.save();x.lineCap=x.lineJoin='round';
+  if(o.erase)x.globalCompositeOperation='destination-out';
+  // curve through the midpoints so the line has no corners
+  const mid=(a,b)=>[(a.x+b.x)/2,(a.y+b.y)/2];
+  const path=(a,b)=>{x.beginPath();if(b<=a){x.moveTo(p[0].x,p[0].y);x.lineTo(p[0].x+.1,p[0].y)}else{x.moveTo(p[a].x,p[a].y);for(let i=a+1;i<b;i++)x.quadraticCurveTo(p[i].x,p[i].y,...mid(p[i],p[i+1]));x.lineTo(p[b].x,p[b].y)}x.stroke()};
+  const rainbow=(width,light)=>{x.lineWidth=width;if(p.length<2){x.strokeStyle='hsl(0 100% '+light+'%)';path(0,0);return}
+    for(let i=1;i<p.length;i++){x.strokeStyle=x.shadowColor='hsl('+i*7+' 100% '+light+'%)';x.beginPath();x.moveTo(...(i>1?mid(p[i-2],p[i-1]):[p[0].x,p[0].y]));x.quadraticCurveTo(p[i-1].x,p[i-1].y,...(i<p.length-1?mid(p[i-1],p[i]):[p[i].x,p[i].y]));x.stroke()}};
+  const line=(width,col)=>{x.lineWidth=width;x.strokeStyle=col;path(0,p.length-1)};
+  if(o.erase)line(o.size,'#000');
+  else if(o.color==='rainbow'){x.shadowBlur=22;rainbow(o.size*1.5,55);x.shadowBlur=0;rainbow(o.size*.4,88)}
+  else{x.shadowColor=o.color;x.shadowBlur=26;line(o.size*1.5,o.color);line(o.size,o.color);x.shadowBlur=0;line(o.size*.35,'#fff')}
+  x.restore()}
+function redraw(){l.clearRect(0,0,W,H);ops.forEach(o=>paint(l,o))}
+function end(){if(live&&!live.erase){ops.push(live);paint(l,live)}live=null}
+function add(pt,erase,width){
+  if(live&&!!live.erase!==erase)end();
+  if(!live){live={pts:[pt],erase,color,size:width};if(erase){ops.push(live);paint(l,live)}return}
+  const q=live.pts[live.pts.length-1];if(Math.hypot(pt.x-q.x,pt.y-q.y)<3)return;
+  live.pts.push(pt);if(erase){live.size=Math.max(live.size,width);paint(l,{erase,size:live.size,pts:[q,pt]})}}
+
+const say=t=>{note=t;noteUntil=performance.now()+2500};
+function undo(){end();ops.pop();redraw()}
+function clearAll(){end();if(ops.length&&!ops[ops.length-1].clear){ops.push({clear:true});redraw()}}
+function save(){end();const out=document.createElement('canvas');out.width=layer.width;out.height=layer.height;
+  const x=out.getContext('2d');x.fillStyle='#0d1224';x.fillRect(0,0,out.width,out.height);x.drawImage(layer,0,0);
+  out.toBlob(async b=>{try{const r=await fetch('/save',{method:'POST',headers:{'Content-Type':'image/png'},body:b});if(!r.ok)throw 0;say('Saved drawings/'+await r.text())}
+    catch(e){const a=document.createElement('a');a.href=URL.createObjectURL(b);a.download='air-draw-'+Date.now()+'.png';a.click();say('No server running: saved to Downloads instead')}},'image/png')}
+
+const buttons=[];
+function button(label,fn,bg){const b=document.createElement('button');b.textContent=label;if(bg)b.style.background=bg;b.onclick=()=>{fn(b);mark()};$('#bar').append(b);buttons.push(b);return b}
+const names={'#00eaff':'Cyan','#ff2bd6':'Pink','#39ff14':'Green','#fff01f':'Yellow','#ff7a00':'Orange','#9d4dff':'Purple',rainbow:'Rainbow'};
+for(const k in names){const b=button('',()=>{end();color=k;eraser=false},k==='rainbow'?'conic-gradient(red,yellow,lime,cyan,blue,magenta,red)':k);b.dataset.c=k;b.title=b.ariaLabel=names[k]}
+button('Size M',b=>{end();size=size===4?9:size===9?18:4;b.textContent='Size '+{4:'S',9:'M',18:'L'}[size]});
+const er=button('Eraser',()=>{end();eraser=!eraser});button('Clear',clearAll);button('Save',save);
+function mark(){buttons.forEach(b=>b.classList.toggle('on',b===er?eraser:!eraser&&b.dataset.c===color))}mark();
+
+addEventListener('keydown',e=>{if(e.ctrlKey||e.metaKey||e.repeat)return;const k=e.key.toLowerCase();if(k==='s')save();if(k==='u')undo();if(k==='c')clearAll()});
+function size_(){W=innerWidth;H=innerHeight;c.width=layer.width=W;c.height=layer.height=H;redraw()}
+addEventListener('resize',size_);size_();
+
+// One Euro filter: heavy smoothing when slow (no wobble), light when fast (no lag)
+let f=null;
+function smooth(x,y,t){if(!f||t-f.t>200)return(f={x,y,dx:0,dy:0,t});const dt=Math.max(.001,(t-f.t)/1000),a=hz=>1/(1+1/(6.283*hz*dt));
+  f.dx+=a(1)*((x-f.x)/dt-f.dx);f.dy+=a(1)*((y-f.y)/dt-f.dy);const k=a(1.2+.012*Math.hypot(f.dx,f.dy));f.x+=k*(x-f.x);f.y+=k*(y-f.y);f.t=t;return f}
+
+function hand(lm,now,vw,vh){
+  const at=i=>({x:W/2+(.5-lm[i].x)*vw*1.2,y:H/2+(lm[i].y-.5)*vh*1.2});
+  const d=(a,b)=>Math.hypot(at(a).x-at(b).x,at(a).y-at(b).y);
+  const [i,m,r,p]=[8,12,16,20].map(t=>d(0,t)>d(0,t-2)*1.15);
+  const pose=i&&m&&r&&p?'Erase':i&&m&&!r&&!p?'Move':i&&!m&&!r&&!p?'Draw':'Rest';
+  // a pose must last 3 frames, so changing hand shape doesn't leave stray marks
+  if(pose!==wanted){wanted=pose;held=0}if(++held>=3&&mode!==pose){mode=pose;end()}
+  const tip=smooth(at(8).x,at(8).y,now);
+  if(mode==='Erase'){const palm=[0,5,17].map(at);cursor={x:(palm[0].x+palm[1].x+palm[2].x)/3,y:(palm[0].y+palm[1].y+palm[2].y)/3,r:Math.max(30,d(5,17)*.8)}}
+  else cursor={x:tip.x,y:tip.y,r:mode==='Draw'&&eraser?size*3:size};
+  if(pose!==mode)return;
+  if(mode==='Erase')add({x:cursor.x,y:cursor.y},true,cursor.r*2);
+  if(mode==='Draw')add({x:tip.x,y:tip.y},eraser,eraser?size*6:size)}
+
+function dwell(now){const ring=$('#ring');
+  const b=mode==='Move'&&cursor&&buttons.find(b=>{const q=b.getBoundingClientRect();return cursor.x>=q.left&&cursor.x<=q.right&&cursor.y>=q.top&&cursor.y<=q.bottom});
+  if(b!==over){over=b;since=now;fired=false}
+  if(!b||fired){ring.style.display='none';return}
+  const k=Math.min(1,(now-since)/500);ring.style.display='block';ring.style.left=cursor.x+'px';ring.style.top=cursor.y+'px';ring.style.background='conic-gradient(#fff '+k*360+'deg,#fff3 0)';
+  if(k===1){fired=true;b.click()}}
+
+const video=document.createElement('video');video.muted=true;video.playsInline=true;let tracker,seen=-1;
+function loop(now){g.clearRect(0,0,W,H);
+  if(video.readyState>1){const k=Math.max(W/video.videoWidth,H/video.videoHeight),vw=video.videoWidth*k,vh=video.videoHeight*k;
+    g.save();g.translate(W/2,H/2);g.scale(-1,1);g.drawImage(video,-vw/2,-vh/2,vw,vh);g.restore();g.fillStyle='#0007';g.fillRect(0,0,W,H);
+    if(tracker&&video.currentTime!==seen){seen=video.currentTime;const lm=tracker.detectForVideo(video,now).landmarks[0];
+      if(lm)hand(lm,now,vw,vh);else{end();cursor=null;mode='Rest';wanted='';f=null}}}
+  g.drawImage(layer,0,0);if(live&&!live.erase)paint(g,live);
+  if(cursor){g.strokeStyle=mode==='Erase'?'#ff6b6b':'#fff';g.lineWidth=2;g.beginPath();g.arc(cursor.x,cursor.y,Math.max(8,cursor.r),0,7);g.stroke()}
+  dwell(now);
+  if(tracker)$('#mode').textContent=now<noteUntil?note:!cursor?'Show your hand':mode==='Draw'&&eraser?'Erasing with fingertip':{Draw:'Drawing',Move:'Moving',Erase:'Palm eraser',Rest:'Resting'}[mode];
+  else if(now<noteUntil)$('#mode').textContent=note;
+  requestAnimationFrame(loop)}
+requestAnimationFrame(loop);
+
+const LIB='https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.35';
+$('#go button').onclick=async e=>{const button=e.target,msg=$('#go p');button.disabled=true;msg.textContent='Loading hand tracking…';
+  try{video.srcObject=await navigator.mediaDevices.getUserMedia({video:{facingMode:'user',width:640,height:480}});await video.play();
+    const m=await import(LIB+'/vision_bundle.mjs'),files=await m.FilesetResolver.forVisionTasks(LIB+'/wasm');
+    tracker=await m.HandLandmarker.createFromOptions(files,{baseOptions:{modelAssetPath:'https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task',delegate:'GPU'},runningMode:'VIDEO',numHands:1});
+    $('#go').remove()}
+  catch(err){button.disabled=false;msg.textContent='Could not start: '+err.message+'. Check camera access and internet, then try again.'}};
+</script></html>
